@@ -1,0 +1,14 @@
+{
+  "name": "iron-front-3d-tank-game",
+  "version": "1.0.0",
+  "description": "A dependency-free 3D tank battle game built with vanilla JavaScript and WebGL.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test tests/*.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

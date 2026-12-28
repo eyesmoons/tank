@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="theme-color" content="#050a12" />
+    <meta
+      name="description"
+      content="钢铁前线 IRON FRONT：一款零依赖、使用原生 JavaScript 与 WebGL 打造的 3D 坦克大战游戏。"
+    />
+    <title>钢铁前线 · IRON FRONT — 3D 坦克大战</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2308101b'/%3E%3Cpath d='M12 40h40v8H12zM17 28h24v12H17zM33 20h6v10h-6z' fill='%236ff2cf'/%3E%3Ccircle cx='44' cy='44' r='10' fill='%2308101b' stroke='%23ffb454' stroke-width='3'/%3E%3Cpath d='M44 39v10M39 44h10' stroke='%23ffb454' stroke-width='2.5'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="./src/styles.css" />
+  </head>
+  <body>
+    <div id="app" class="mode-menu">
+      <canvas id="game-canvas" aria-label="3D 坦克战场"></canvas>
+
+      <div class="fx-vignette" aria-hidden="true"></div>
+      <div class="fx-scanlines" aria-hidden="true"></div>
+      <div id="damage-flash" aria-hidden="true"></div>
+
+      <!-- ============================== HUD ============================== -->
+      <div id="hud" class="hud is-hidden">
+        <header class="hud-top">
+          <div class="brand">
+            <div class="brand-glyph" aria-hidden="true"><i></i><i></i><i></i></div>
+            <div class="brand-copy">
+              <div class="brand-cn">钢铁前线</div>
+              <div class="brand-en">IRON FRONT // TACTICAL 3D</div>
+            </div>
+          </div>
+
+          <div class="wave-panel panel">
+            <div class="eyebrow">敌方波次 <span>WAVE</span></div>
+            <div class="wave-count">
+              <span id="wave-current">01</span><span class="wave-slash">/</span><span id="wave-total">10</span>
+            </div>
+            <div class="wave-meta">
+              <span id="wave-label">侦察巡逻队</span>
+              <span class="meta-sep"></span>
+              <span id="wave-enemies">敌军 03</span>
+              <span class="meta-sep"></span>
+              <span id="hud-difficulty" class="difficulty-tag" data-difficulty="medium">MEDIUM</span>
+            </div>
+            <div id="enemy-pips" class="pips" aria-hidden="true"></div>
+          </div>
+
+          <div class="score-panel panel">
+            <div class="eyebrow">战功 <span>SCORE</span></div>
+            <div id="score-value" class="score-value">000000</div>
+            <div class="score-meta">
+              <span>击毁 <b id="kills-value">0</b></span>
+              <span class="meta-sep"></span>
+              <button id="mute-btn" class="mute-btn" type="button" aria-label="切换音效">音效 开</button>
+            </div>
+          </div>
+        </header>
+
+        <div class="hud-bottom">
+          <section class="armor-panel panel" aria-label="装甲值">
+            <div class="panel-head">
+              <span class="eyebrow">装甲值 <span>ARMOR</span></span>
+              <span id="hud-tank-name" class="tank-name">先锋</span>
+              <span id="armor-state" class="status-tag">作战状态</span>
+            </div>
+            <div class="armor-readout">
+              <span id="armor-value">100</span><span id="armor-max" class="armor-max">/ 100</span>
+            </div>
+            <div class="bar armor-bar">
+              <div id="armor-fill" class="bar-fill"></div>
+              <div class="bar-ticks" aria-hidden="true"></div>
+            </div>
+          </section>
+
+          <section class="gun-panel panel" aria-label="主炮状态">
+            <div class="panel-head">
+              <span class="eyebrow">主炮 <span>MAIN GUN</span></span>
+              <span id="gun-state" class="status-tag is-ready">就绪</span>
+            </div>
+            <div class="bar gun-bar">
+              <div id="gun-fill" class="bar-fill"></div>
+              <div class="bar-ticks" aria-hidden="true"></div>
+            </div>
+            <div class="gun-sub">
+              <span id="gun-name">105 MM 主炮</span>
+              <span id="accuracy-value">命中率 --</span>
+            </div>
+          </section>
+
+          <section class="controls-panel" aria-label="操作提示">
+            <div class="control-line">
+              <span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span>
+              <span>移动坦克</span>
+            </div>
+            <div class="control-line">
+              <span class="mouse-glyph" aria-hidden="true"></span>
+              <span>鼠标瞄准炮塔 · 左键开火</span>
+            </div>
+            <div class="control-line">
+              <kbd>Space</kbd><span>开火</span><span class="ctl-gap"></span><kbd>P</kbd><span>暂停</span>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <!-- ========================= RETICLE & BANNER ========================= -->
+      <div id="reticle" class="reticle is-hidden" aria-hidden="true">
+        <span class="reticle-ring"></span>
+        <span class="reticle-dot"></span>
+        <i class="tick tick-top"></i>
+        <i class="tick tick-right"></i>
+        <i class="tick tick-bottom"></i>
+        <i class="tick tick-left"></i>
+      </div>
+      <div id="hitmarker" class="hitmarker" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+
+      <div id="banner" class="banner" aria-live="polite">
+        <div class="banner-rule"></div>
+        <div class="banner-copy">
+          <div id="banner-kicker" class="banner-kicker">WAVE 01</div>
+          <div id="banner-title" class="banner-title">第 1 波 · 侦察巡逻队</div>
+          <div id="banner-sub" class="banner-sub">敌方装甲单位正在接近</div>
+        </div>
+        <div class="banner-rule"></div>
+      </div>
+
+      <!-- ============================== MENU ============================== -->
+      <section id="menu" class="screen menu" aria-label="开始界面">
+        <div class="menu-shade" aria-hidden="true"></div>
+        <div class="menu-content">
+          <div class="menu-kicker">
+            <span class="kicker-dot"></span>
+            <span>战术行动 07</span>
+            <span class="kicker-slash">//</span>
+            <span>OPERATION IRON FRONT</span>
+          </div>
+
+          <h1 class="hero-title">
+            <span class="hero-cn">钢铁前线</span>
+            <span class="hero-en">IRON FRONT</span>
+          </h1>
+
+          <p class="menu-lead">
+            驾驶主战坦克突入封锁区，依托掩体与精准炮术，粉碎十波敌方装甲集群的围攻。
+          </p>
+
+          <div class="briefing" aria-label="任务简报">
+            <div class="brief-cell">
+              <span class="brief-num">10</span>
+              <span class="brief-label">进攻波次<small>WAVES</small></span>
+            </div>
+            <div class="brief-cell">
+              <span class="brief-num">67</span>
+              <span class="brief-label">敌方坦克<small>HOSTILES</small></span>
+            </div>
+            <div class="brief-cell">
+              <span class="brief-num">15</span>
+              <span class="brief-label">重型单位<small>HEAVY UNIT</small></span>
+            </div>
+            <div class="brief-cell brief-cell-accent">
+              <span id="brief-armor" class="brief-num">100</span>
+              <span class="brief-label">初始装甲<small>ARMOR</small></span>
+            </div>
+          </div>
+
+          <section class="tank-select" aria-labelledby="tank-select-title">
+            <div class="tank-select-head">
+              <span id="tank-select-title" class="eyebrow">选择坦克 <span>TANK SELECT</span></span>
+              <span class="tank-select-hint">左右方向键切换 · 回车 / 空格确认</span>
+            </div>
+            <div id="tank-options" class="tank-options" role="radiogroup" aria-labelledby="tank-select-title"></div>
+            <p id="tank-description" class="tank-desc"></p>
+          </section>
+
+          <section class="difficulty-select" aria-labelledby="difficulty-select-title">
+            <div class="difficulty-select-head">
+              <span id="difficulty-select-title" class="eyebrow">战斗难度 <span>DIFFICULTY</span></span>
+              <span class="difficulty-select-hint">左右方向键切换 · 出击后锁定</span>
+            </div>
+            <div
+              id="difficulty-options"
+              class="difficulty-options"
+              role="radiogroup"
+              aria-labelledby="difficulty-select-title"
+            ></div>
+            <p id="difficulty-description" class="difficulty-desc"></p>
+          </section>
+
+          <div class="menu-actions">
+            <button id="btn-deploy" class="btn btn-primary" type="button">
+              <span class="btn-main">开始作战</span>
+              <span class="btn-aside">DEPLOY<kbd>ENTER</kbd></span>
+            </button>
+          </div>
+
+          <div class="menu-controls">
+            <div class="menu-control">
+              <div class="mc-keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></div>
+              <div class="mc-copy"><b>移动</b><span>方向键同样可用</span></div>
+            </div>
+            <div class="menu-control">
+              <div class="mc-keys"><span class="mouse-glyph" aria-hidden="true"></span></div>
+              <div class="mc-copy"><b>瞄准 / 开火</b><span>鼠标瞄准炮塔，左键射击</span></div>
+            </div>
+            <div class="menu-control">
+              <div class="mc-keys"><kbd>SPACE</kbd></div>
+              <div class="mc-copy"><b>主炮齐射</b><span>按住空格持续开火</span></div>
+            </div>
+            <div class="menu-control">
+              <div class="mc-keys"><kbd>P</kbd><kbd>ESC</kbd></div>
+              <div class="mc-copy"><b>暂停</b><span>随时调整战术</span></div>
+            </div>
+          </div>
+
+          <div class="menu-tip">
+            <span>TIP</span>木箱可被炮火摧毁 · 钢墙与混凝土不可穿透 · 每肃清一波自动修复 25 点装甲
+          </div>
+        </div>
+
+        <div class="menu-side" aria-hidden="true">
+          <div class="radar-deco">
+            <span class="radar-ring ring-1"></span>
+            <span class="radar-ring ring-2"></span>
+            <span class="radar-ring ring-3"></span>
+            <span class="radar-cross"></span>
+            <span class="radar-sweep"></span>
+            <span class="radar-blip blip-1"></span>
+            <span class="radar-blip blip-2"></span>
+            <span class="radar-blip blip-3"></span>
+            <span class="radar-core"></span>
+          </div>
+          <div class="side-readout">
+            <span>SECTOR</span><b>07</b><span>THREAT</span><b class="is-alert">HIGH</b>
+          </div>
+        </div>
+
+        <div class="menu-frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      </section>
+
+      <!-- ============================== PAUSE ============================== -->
+      <section id="pause" class="screen pause is-hidden" aria-label="暂停菜单">
+        <div class="panel overlay-panel pause-panel">
+          <div class="eyebrow">TACTICAL HOLD <span>//</span> 战术暂停</div>
+          <h2 class="overlay-title">作战暂停</h2>
+          <p class="overlay-lead">战场已冻结。调整呼吸，然后继续推进。</p>
+
+          <div class="pause-grid">
+            <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>移动坦克</span></div>
+            <div><span class="mouse-glyph" aria-hidden="true"></span><span>鼠标瞄准 · 左键开火</span></div>
+            <div><kbd>Space</kbd><span>按住持续开火</span></div>
+            <div><kbd>P</kbd><kbd>Esc</kbd><span>继续 / 暂停</span></div>
+          </div>
+
+          <div class="overlay-actions">
+            <button id="btn-resume" class="btn btn-primary" type="button">
+              <span class="btn-main">继续作战</span>
+              <span class="btn-aside">RESUME<kbd>P</kbd></span>
+            </button>
+            <button id="btn-pause-restart" class="btn btn-ghost" type="button">
+              <span class="btn-main">重新开始</span>
+              <span class="btn-aside">RESTART<kbd>R</kbd></span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================== RESULT ============================== -->
+      <section id="result" class="screen result is-hidden" aria-label="战斗结算">
+        <div class="panel overlay-panel result-panel">
+          <div class="result-topline">
+            <span id="result-kicker" class="eyebrow">MISSION COMPLETE</span>
+            <span id="result-code" class="result-code">SECTOR 07 // SECURED</span>
+          </div>
+
+          <div class="result-head">
+            <div class="result-emblem" aria-hidden="true"><span></span></div>
+            <div>
+              <h2 id="result-title" class="overlay-title result-title">区域已肃清</h2>
+              <p id="result-subtitle" class="overlay-lead">十波敌军全部击溃，封锁区恢复控制。</p>
+              <p class="result-difficulty-line">
+                作战难度
+                <span id="result-difficulty" class="difficulty-tag" data-difficulty="medium">普通 MEDIUM</span>
+              </p>
+            </div>
+          </div>
+
+          <div class="result-stats">
+            <div class="stat">
+              <span class="stat-label">战功得分<small>SCORE</small></span>
+              <span id="stat-score" class="stat-value">0</span>
+            </div>
+            <div class="stat">
+              <span class="stat-label">击毁敌军<small>KILLS</small></span>
+              <span id="stat-kills" class="stat-value">0</span>
+            </div>
+            <div class="stat">
+              <span class="stat-label">命中率<small>ACCURACY</small></span>
+              <span id="stat-accuracy" class="stat-value">0%</span>
+            </div>
+            <div class="stat">
+              <span class="stat-label">作战用时<small>TIME</small></span>
+              <span id="stat-time" class="stat-value">00:00</span>
+            </div>
+          </div>
+
+          <div class="result-rating">
+            <span class="stat-label">综合评定<small>RATING</small></span>
+            <span id="stat-rating" class="rating-badge">S</span>
+            <span id="stat-rating-note" class="rating-note">装甲无损，炮术精准。</span>
+          </div>
+
+          <div class="overlay-actions">
+            <button id="btn-again" class="btn btn-primary" type="button">
+              <span id="btn-again-main" class="btn-main">再次出击</span>
+              <span class="btn-aside">REDEPLOY<kbd>ENTER</kbd></span>
+            </button>
+            <button id="btn-menu" class="btn btn-ghost" type="button">
+              <span class="btn-main">返回主菜单</span>
+              <span class="btn-aside">MAIN MENU</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================== ERROR ============================== -->
+      <section id="error" class="screen error is-hidden" aria-label="错误">
+        <div class="panel overlay-panel">
+          <div class="eyebrow">SYSTEM FAILURE</div>
+          <h2 class="overlay-title">无法启动 3D 渲染</h2>
+          <p id="error-text" class="overlay-lead">
+            当前浏览器或设备未启用 WebGL。请使用支持 WebGL 的现代浏览器并打开硬件加速后重试。
+          </p>
+        </div>
+      </section>
+    </div>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
