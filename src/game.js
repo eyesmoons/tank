@@ -52,6 +52,54 @@ function navHeuristic(a, b, cols) {
   return Math.max(dx, dz) + (DIAGONAL - 1) * Math.min(dx, dz);
 }
 
+function heapEntryLess(a, b) {
+  return a.fScore < b.fScore || (a.fScore === b.fScore && a.index < b.index);
+}
+
+class NavMinHeap {
+  constructor() {
+    this.items = [];
+  }
+
+  get length() {
+    return this.items.length;
+  }
+
+  push(index, fScore) {
+    const items = this.items;
+    let position = items.length;
+    items.push({ index, fScore });
+    while (position > 0) {
+      const parent = Math.floor((position - 1) / 2);
+      if (!heapEntryLess(items[position], items[parent])) break;
+      [items[position], items[parent]] = [items[parent], items[position]];
+      position = parent;
+    }
+  }
+
+  pop() {
+    const items = this.items;
+    if (items.length === 0) return null;
+    const first = items[0];
+    const last = items.pop();
+    if (items.length > 0) {
+      items[0] = last;
+      let position = 0;
+      while (true) {
+        const left = position * 2 + 1;
+        const right = left + 1;
+        let smallest = position;
+        if (left < items.length && heapEntryLess(items[left], items[smallest])) smallest = left;
+        if (right < items.length && heapEntryLess(items[right], items[smallest])) smallest = right;
+        if (smallest === position) break;
+        [items[position], items[smallest]] = [items[smallest], items[position]];
+        position = smallest;
+      }
+    }
+    return first;
+  }
+}
+
 export class TankGame {
   constructor({ seed = 20260412 } = {}) {
     this.seed = seed >>> 0;
@@ -411,8 +459,10 @@ export class TankGame {
     }
 
     const facing = Math.atan2(this.player.x - point.x, this.player.z - point.z);
+    const id = this.nextId++;
+    const repathStagger = ((id * 0.618033988749895) % 1) * 0.35;
     const enemy = {
-      id: this.nextId++,
+      id,
       kind,
       x: point.x,
       z: point.z,
@@ -440,7 +490,8 @@ export class TankGame {
       alive: true,
       strafeDir: this.rng() < 0.5 ? 1 : -1,
       strafeTimer: 1.2 + this.rng() * 1.6,
-      pathTimer: 0,
+      repathStagger,
+      pathTimer: repathStagger,
       path: null,
       pathIndex: 0,
       pathGoal: -1,
@@ -454,6 +505,9 @@ export class TankGame {
 
   _updateEnemies(dt) {
     const player = this.player;
+    const goal = player.alive ? this._findNavCell(player.x, player.z) : -1;
+    const updates = [];
+    const repathRequests = [];
 
     for (const enemy of this.enemies) {
       if (!enemy.alive) continue;
@@ -472,13 +526,27 @@ export class TankGame {
       enemy.turretRot = rotateToward(enemy.turretRot, desiredAim, enemy.turretTurnRate * dt);
 
       const los = player.alive && this._hasLineOfSight(enemy.x, enemy.z, player.x, player.z);
+      const advances = enemy.speed > 0 && player.alive && !(los && dist <= enemy.preferredRange);
+      let needsRepath = false;
+      if (advances) {
+        enemy.pathTimer -= dt;
+        needsRepath = enemy.pathTimer <= 0 || (enemy.pathGoal >= 0 && enemy.pathGoal !== goal);
+        if (needsRepath) repathRequests.push(enemy);
+      }
+      updates.push({ enemy, px, pz, dist, desiredAim, los, advances, needsRepath });
+    }
 
-      if (enemy.speed > 0 && player.alive) {
-        if (los && dist <= enemy.preferredRange) {
-          this._strafeEnemy(enemy, dt, px, pz, dist);
-        } else {
-          this._advanceEnemy(enemy, dt, player);
+    for (const enemy of repathRequests) this._repath(enemy, goal);
+
+    for (const update of updates) {
+      const { enemy, px, pz, dist, desiredAim, los, advances, needsRepath } = update;
+      if (advances) {
+        if (needsRepath) {
+          enemy.pathTimer = 0.6 + this.rng() * 0.35 + enemy.repathStagger;
         }
+        this._advanceEnemy(enemy, dt);
+      } else if (enemy.speed > 0 && player.alive && los && dist <= enemy.preferredRange) {
+        this._strafeEnemy(enemy, dt, px, pz, dist);
       }
 
       if (
@@ -526,13 +594,8 @@ export class TankGame {
     }
   }
 
-  _advanceEnemy(enemy, dt, player) {
-    enemy.pathTimer -= dt;
-    const goal = this._findNavCell(player.x, player.z);
-    if (!enemy.path || enemy.pathTimer <= 0 || enemy.pathGoal !== goal) {
-      this._repath(enemy, goal);
-      enemy.pathTimer = 0.6 + this.rng() * 0.35;
-    }
+  _advanceEnemy(enemy, dt) {
+    if (!enemy.path) return;
 
     let guard = 0;
     while (
@@ -543,8 +606,10 @@ export class TankGame {
       enemy.pathIndex++;
     }
     if (enemy.pathIndex >= enemy.path.length) {
-      this._repath(enemy, goal);
-      enemy.pathTimer = 0.3;
+      enemy.path = null;
+      enemy.pathIndex = 0;
+      enemy.pathTimer = 0;
+      return;
     }
 
     let waypoint = enemy.path[enemy.pathIndex];
@@ -682,22 +747,33 @@ export class TankGame {
     const exact = cz * cols + cx;
     if (!blocked[exact]) return exact;
 
-    let best = exact;
-    let bestDist = Infinity;
-    for (let row = 0; row < rows; row++) {
-      for (let col = 0; col < cols; col++) {
-        const idx = row * cols + col;
-        if (blocked[idx]) continue;
-        const wx = -ARENA.halfW + (col + 0.5) * NAV_CELL;
-        const wz = -ARENA.halfD + (row + 0.5) * NAV_CELL;
-        const d = (wx - x) * (wx - x) + (wz - z) * (wz - z);
-        if (d < bestDist) {
-          bestDist = d;
-          best = idx;
+    const size = cols * rows;
+    const visited = new Uint8Array(size);
+    const queue = new Int32Array(size);
+    let head = 0;
+    let tail = 0;
+    queue[tail++] = exact;
+    visited[exact] = 1;
+
+    while (head < tail) {
+      const current = queue[head++];
+      if (!blocked[current]) return current;
+      const row = Math.floor(current / cols);
+      const col = current % cols;
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dz === 0) continue;
+          const nx = col + dx;
+          const nz = row + dz;
+          if (nx < 0 || nx >= cols || nz < 0 || nz >= rows) continue;
+          const next = nz * cols + nx;
+          if (visited[next]) continue;
+          visited[next] = 1;
+          queue[tail++] = next;
         }
       }
     }
-    return best;
+    return exact;
   }
 
   _cellCenter(index) {
@@ -718,23 +794,15 @@ export class TankGame {
     const fScore = new Float32Array(size).fill(Infinity);
     const cameFrom = new Int32Array(size).fill(-1);
     const closed = new Uint8Array(size);
-    const open = [start];
+    const open = new NavMinHeap();
     gScore[start] = 0;
     fScore[start] = navHeuristic(start, goal, cols);
+    open.push(start, fScore[start]);
 
     while (open.length > 0) {
-      let bestPos = 0;
-      for (let i = 1; i < open.length; i++) {
-        const candidate = open[i];
-        const best = open[bestPos];
-        if (fScore[candidate] < fScore[best] || (fScore[candidate] === fScore[best] && candidate < best)) {
-          bestPos = i;
-        }
-      }
-      const current = open[bestPos];
-      open[bestPos] = open[open.length - 1];
-      open.pop();
-      if (closed[current]) continue;
+      const entry = open.pop();
+      const current = entry.index;
+      if (closed[current] || entry.fScore !== fScore[current]) continue;
       closed[current] = 1;
 
       if (current === goal) {
@@ -767,7 +835,7 @@ export class TankGame {
             cameFrom[ni] = current;
             gScore[ni] = tentative;
             fScore[ni] = tentative + navHeuristic(ni, goal, cols);
-            open.push(ni);
+            open.push(ni, fScore[ni]);
           }
         }
       }
